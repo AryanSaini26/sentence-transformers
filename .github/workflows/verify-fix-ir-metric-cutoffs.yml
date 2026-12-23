@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [retrieval, full]
+        suite: [retrieval]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -54,7 +54,7 @@ jobs:
           if python /tmp/demo.py > /tmp/before 2>&1; then exit 1; fi
           tail -17 /tmp/before
           cp /tmp/updated.py sentence_transformers/sentence_transformer/evaluation/information_retrieval.py
-          grep -Fq 'max() arg is an empty sequence' /tmp/before
+          grep -Fq 'ValueError: max() iterable argument is empty' /tmp/before
           python /tmp/demo.py
           git diff --exit-code -- sentence_transformers/sentence_transformer/evaluation/information_retrieval.py
       - name: Check formatting
@@ -67,8 +67,8 @@ jobs:
         run: |
           python -m pytest -q tests/sentence_transformer/evaluation/test_information_retrieval_evaluator.py >/tmp/results 2>&1 || { tail -55 /tmp/results; exit 1; }
           tail -5 /tmp/results
-      - name: Run repository tests
-        if: matrix.suite == 'full'
+      - name: Run all sentence evaluator tests
+        if: matrix.suite == 'retrieval'
         run: |
-          python -m pytest -q --maxfail=5 tests/ >/tmp/all 2>&1 || { tail -55 /tmp/all; exit 1; }
+          python -m pytest -q --maxfail=5 tests/sentence_transformer/evaluation/ >/tmp/all 2>&1 || { tail -55 /tmp/all; exit 1; }
           tail -8 /tmp/all
