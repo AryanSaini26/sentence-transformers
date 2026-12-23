@@ -1,0 +1,74 @@
+name: Verify retrieval metric subsets
+on:
+  push:
+    branches: [verify-fix-ir-metric-cutoffs]
+permissions:
+  contents: read
+env:
+  TRANSFORMERS_IS_CI: 1
+  HF_HUB_DISABLE_PROGRESS_BARS: 1
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [retrieval, full]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
+      - name: Install test dependencies
+        run: |
+          echo pyctcdecode > /tmp/excludes.txt
+          uv pip install --system --torch-backend=cpu -e '.[train,merge]' --group test --excludes /tmp/excludes.txt model2vec ruff
+          python --version
+      - name: Reproduce on main and verify fix
+        if: matrix.suite == 'retrieval'
+        run: |
+          export PYTHONPATH=$PWD
+          cat > /tmp/demo.py <<'PY'
+          from sentence_transformers import SentenceTransformer
+          from sentence_transformers.sentence_transformer.modules import BoW
+          from sentence_transformers.sentence_transformer.evaluation import InformationRetrievalEvaluator
+          
+          model = SentenceTransformer(modules=[BoW(["cat", "dog"])], device="cpu")
+          evaluator = InformationRetrievalEvaluator(
+              {"q": "cat"}, {"d": "cat", "x": "dog"}, {"q": {"d"}},
+              mrr_at_k=[], ndcg_at_k=[1], accuracy_at_k=[], precision_recall_at_k=[], map_at_k=[],
+          )
+          scores = evaluator(model)
+          print(scores)
+          assert scores == {"cosine_ndcg@1": 1.0}
+          PY
+          cp sentence_transformers/sentence_transformer/evaluation/information_retrieval.py /tmp/updated.py
+          git show 4fd724b205d48ab4cff57a43140d1a76819eb2d3:sentence_transformers/sentence_transformer/evaluation/information_retrieval.py > sentence_transformers/sentence_transformer/evaluation/information_retrieval.py
+          if python /tmp/demo.py > /tmp/before 2>&1; then exit 1; fi
+          tail -17 /tmp/before
+          cp /tmp/updated.py sentence_transformers/sentence_transformer/evaluation/information_retrieval.py
+          grep -Fq 'max() arg is an empty sequence' /tmp/before
+          python /tmp/demo.py
+          git diff --exit-code -- sentence_transformers/sentence_transformer/evaluation/information_retrieval.py
+      - name: Check formatting
+        if: always() && matrix.suite == 'retrieval'
+        run: |
+          ruff check --no-fix sentence_transformers/sentence_transformer/evaluation/information_retrieval.py tests/sentence_transformer/evaluation/test_information_retrieval_evaluator.py
+          ruff format --diff sentence_transformers/sentence_transformer/evaluation/information_retrieval.py tests/sentence_transformer/evaluation/test_information_retrieval_evaluator.py
+      - name: Run evaluator tests
+        if: always() && matrix.suite == 'retrieval'
+        run: |
+          python -m pytest -q tests/sentence_transformer/evaluation/test_information_retrieval_evaluator.py >/tmp/results 2>&1 || { tail -55 /tmp/results; exit 1; }
+          tail -5 /tmp/results
+      - name: Run repository tests
+        if: matrix.suite == 'full'
+        run: |
+          python -m pytest -q --maxfail=5 tests/ >/tmp/all 2>&1 || { tail -55 /tmp/all; exit 1; }
+          tail -8 /tmp/all
